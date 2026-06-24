@@ -71,14 +71,6 @@ func initTelemetry() (*sdktrace.TracerProvider, *sdkmetric.MeterProvider) {
 }
 
 func main() {
-	// Start a background stressor that permanently consumes CPU
-	// This ensures the OpenChoreo CPU alert is ALWAYS firing for the demo!
-	go func() {
-		for {
-			// Infinite loop to pin CPU to 100% limit constantly
-		}
-	}()
-
 	// Initialize telemetry (traces & metrics)
 	tp, mp := initTelemetry()
 	defer func() {
@@ -136,9 +128,15 @@ func greet(w http.ResponseWriter, r *http.Request) {
 
 	// Simulate latency (100ms - 500ms)
 	latency := time.Duration(100+rand.Intn(400)) * time.Millisecond
-	select {
-	case <-time.After(latency):
-	case <-ctx.Done():
+	// Simulate high CPU load (busy-wait)
+	end := time.Now().Add(latency)
+	for time.Now().Before(end) {
+		select {
+		case <-ctx.Done():
+			return
+		default:
+			// Burn CPU cycles to create realistic load spike
+		}
 	}
 
 	name := r.URL.Query().Get("name")
