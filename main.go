@@ -15,28 +15,25 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
+	"go.opentelemetry.io/otel/exporters/prometheus"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.24.0"
 )
 
-func initTracer() *sdktrace.TracerProvider {
+func initTelemetry() (*sdktrace.TracerProvider, *sdkmetric.MeterProvider) {
 	ctx := context.Background()
-	
-	// Create OTLP HTTP exporter
-	exporter, err := otlptracehttp.New(ctx, otlptracehttp.WithInsecure())
-	if err != nil {
-		log.Fatalf("failed to create trace exporter: %v", err)
-	}
 
 	// Create resource
 	res, err := resource.Merge(
 		resource.Default(),
 		resource.NewWithAttributes(
-			semconv.SchemaURL,
+			"", // Inherit SchemaURL from Default
 			semconv.ServiceName("greeting-service"),
 		),
 	)
@@ -44,30 +41,57 @@ func initTracer() *sdktrace.TracerProvider {
 		log.Fatalf("failed to create resource: %v", err)
 	}
 
+	// Create OTLP HTTP Trace exporter
+	traceExporter, err := otlptracehttp.New(ctx, otlptracehttp.WithInsecure())
+	if err != nil {
+		log.Fatalf("failed to create trace exporter: %v", err)
+	}
+
 	// Create tracer provider
 	tp := sdktrace.NewTracerProvider(
-		sdktrace.WithBatcher(exporter),
+		sdktrace.WithBatcher(traceExporter),
 		sdktrace.WithResource(res),
 	)
-	
 	otel.SetTracerProvider(tp)
-	return tp
+
+	// Create Prometheus Metric exporter
+	promExporter, err := prometheus.New()
+	if err != nil {
+		log.Fatalf("failed to create prometheus exporter: %v", err)
+	}
+
+	// Create meter provider
+	mp := sdkmetric.NewMeterProvider(
+		sdkmetric.WithReader(promExporter),
+		sdkmetric.WithResource(res),
+	)
+	otel.SetMeterProvider(mp)
+
+	return tp, mp
 }
 
 func main() {
-	// Initialize tracing
-	tp := initTracer()
+	// Initialize telemetry (traces & metrics)
+	tp, mp := initTelemetry()
 	defer func() {
-		if err := tp.Shutdown(context.Background()); err != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := tp.Shutdown(ctx); err != nil {
 			log.Fatalf("Error shutting down tracer provider: %v", err)
+		}
+		if err := mp.Shutdown(ctx); err != nil {
+			log.Fatalf("Error shutting down meter provider: %v", err)
 		}
 	}()
 
 	serverMux := http.NewServeMux()
-	
-	// Wrap the handler with otelhttp to generate traces for incoming requests
+
+	// Wrap the handler with otelhttp to generate traces AND metrics for incoming requests
 	handler := otelhttp.NewHandler(http.HandlerFunc(greet), "greeter-api")
 	serverMux.Handle("/greeter/greet", handler)
+
+	// Expose the Prometheus /metrics endpoint
+	serverMux.Handle("/metrics", promhttp.Handler())
 
 	serverPort := 9090
 	server := http.Server{
