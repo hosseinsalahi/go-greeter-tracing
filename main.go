@@ -128,9 +128,15 @@ func greet(w http.ResponseWriter, r *http.Request) {
 
 	// Simulate latency (100ms - 500ms)
 	latency := time.Duration(100+rand.Intn(400)) * time.Millisecond
-	select {
-	case <-time.After(latency):
-	case <-ctx.Done():
+	// Simulate high CPU load (busy-wait)
+	end := time.Now().Add(latency)
+	for time.Now().Before(end) {
+		select {
+		case <-ctx.Done():
+			return
+		default:
+			// Burn CPU cycles
+		}
 	}
 
 	name := r.URL.Query().Get("name")
