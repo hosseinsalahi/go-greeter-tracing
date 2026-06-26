@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -143,5 +144,26 @@ func greet(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = "Stranger"
 	}
-	fmt.Fprintf(w, "Hello, %s!\n", name)
+
+	lang := r.URL.Query().Get("lang")
+	if lang == "" {
+		lang = "en"
+	}
+
+	greeting := "Hello"
+	if lang != "en" {
+		req, _ := http.NewRequestWithContext(ctx, "GET", "http://localization-service:8080/translate?lang="+lang, nil)
+		client := http.Client{Transport: otelhttp.NewTransport(http.DefaultTransport)}
+		resp, err := client.Do(req)
+		if err == nil {
+			defer resp.Body.Close()
+			buf := new(bytes.Buffer)
+			buf.ReadFrom(resp.Body)
+			greeting = buf.String()
+		} else {
+			log.Printf("Error calling downstream service: %v", err)
+		}
+	}
+
+	fmt.Fprintf(w, "%s, %s!\n", greeting, name)
 }
