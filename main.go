@@ -127,8 +127,20 @@ func greet(w http.ResponseWriter, r *http.Request) {
 	ctx, span := tracer.Start(r.Context(), "processing-greeting")
 	defer span.End()
 
-	// Simulate latency (100ms - 500ms)
-	latency := time.Duration(100+rand.Intn(400)) * time.Millisecond
+	// Check for intentional latency spike override
+	delayStr := r.URL.Query().Get("delay")
+	var latency time.Duration
+	if delayStr != "" {
+		if d, err := time.ParseDuration(delayStr + "ms"); err == nil {
+			latency = d
+		}
+	}
+	
+	// Default to random 100ms-500ms if no override provided
+	if latency == 0 {
+		latency = time.Duration(100+rand.Intn(400)) * time.Millisecond
+	}
+
 	// Simulate high CPU load (busy-wait)
 	end := time.Now().Add(latency)
 	for time.Now().Before(end) {
