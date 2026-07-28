@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -26,6 +27,25 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.24.0"
 )
+
+// otlpEndpoint returns the collector to export spans to, as host:port.
+//
+// The SDK would normally pick this up from OTEL_EXPORTER_OTLP_ENDPOINT, but
+// OpenChoreo's "service" ClusterComponentType does not render workload
+// environment variables into the Deployment at all — its container template
+// takes only image, args and command from the workload, and sources env
+// exclusively from dependencies and configurations. So nothing can inject the
+// variable, the SDK falls back to localhost:4318, and every export fails with
+// "connection refused".
+//
+// The env lookup is kept first so this stays overridable outside OpenChoreo;
+// the default is what makes it work inside it.
+func otlpEndpoint() string {
+	if v := os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"); v != "" {
+		return strings.TrimPrefix(strings.TrimPrefix(v, "http://"), "https://")
+	}
+	return "opentelemetry-collector.openchoreo-observability-plane.svc.cluster.local:4318"
+}
 
 func initTelemetry() (*sdktrace.TracerProvider, *sdkmetric.MeterProvider) {
 	ctx := context.Background()
@@ -43,7 +63,10 @@ func initTelemetry() (*sdktrace.TracerProvider, *sdkmetric.MeterProvider) {
 	}
 
 	// Create OTLP HTTP Trace exporter
-	traceExporter, err := otlptracehttp.New(ctx, otlptracehttp.WithInsecure())
+	traceExporter, err := otlptracehttp.New(ctx,
+		otlptracehttp.WithInsecure(),
+		otlptracehttp.WithEndpoint(otlpEndpoint()),
+	)
 	if err != nil {
 		log.Fatalf("failed to create trace exporter: %v", err)
 	}
@@ -135,7 +158,7 @@ func greet(w http.ResponseWriter, r *http.Request) {
 			latency = d
 		}
 	}
-	
+
 	// Default to random 100ms-500ms if no override provided
 	if latency == 0 {
 		latency = time.Duration(100+rand.Intn(400)) * time.Millisecond
