@@ -22,6 +22,7 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	"go.opentelemetry.io/otel/exporters/prometheus"
+	"go.opentelemetry.io/otel/propagation"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -77,6 +78,16 @@ func initTelemetry() (*sdktrace.TracerProvider, *sdkmetric.MeterProvider) {
 		sdktrace.WithResource(res),
 	)
 	otel.SetTracerProvider(tp)
+
+	// Without an explicit propagator the OTel Go SDK installs a no-op one, so
+	// otelhttp.NewTransport injects no traceparent header and localization-service
+	// starts a brand new trace. Both services then emit spans and neither ever
+	// appears in the other's trace, which is invisible until you look for a
+	// two-service trace and find only single-service ones.
+	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
+		propagation.TraceContext{},
+		propagation.Baggage{},
+	))
 
 	// Create Prometheus Metric exporter
 	promExporter, err := prometheus.New()
