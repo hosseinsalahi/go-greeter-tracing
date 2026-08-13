@@ -156,6 +156,8 @@ func main() {
 }
 
 func greet(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+
 	// Simulate some workload and latency, creating a child span
 	tracer := otel.Tracer("greeting-service")
 	ctx, span := tracer.Start(r.Context(), "processing-greeting")
@@ -207,9 +209,30 @@ func greet(w http.ResponseWriter, r *http.Request) {
 			buf.ReadFrom(resp.Body)
 			greeting = buf.String()
 		} else {
-			log.Printf("Error calling downstream service: %v", err)
+			log.Printf("ERROR calling downstream service: %v trace_id=%s",
+				err, span.SpanContext().TraceID())
 		}
 	}
 
 	fmt.Fprintf(w, "%s, %s!\n", greeting, name)
+
+	// One line per request. Without this the service emits nothing but lifecycle
+	// lines, so a component that has been up for a day has a handful of log
+	// entries in total and the portal's Logs tab is empty for any recent time
+	// window, which reads as a broken log pipeline rather than a quiet service.
+	//
+	// trace_id is the point of logging it here rather than in middleware: it ties
+	// a line in the Logs tab to the span in the Traces tab for the same request.
+	duration := time.Since(start)
+	traceID := span.SpanContext().TraceID()
+	log.Printf("INFO handled greet method=%s name=%q lang=%s delay=%s duration=%s trace_id=%s",
+		r.Method, name, lang, latency.Round(time.Millisecond),
+		duration.Round(time.Millisecond), traceID)
+
+	// The alert this service carries says "requests are slow or failing", so make
+	// the slow half of that visible in the logs and not only in the metric.
+	if duration > time.Second {
+		log.Printf("WARN slow greet request duration=%s threshold=1s trace_id=%s",
+			duration.Round(time.Millisecond), traceID)
+	}
 }
